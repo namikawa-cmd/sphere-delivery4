@@ -1,0 +1,670 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>配送サイズ切り替えシミュレーター (スフィアライト専用モデル) - 極（完全修正版）</title>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <style>
+        *, *::before, *::after { box-sizing: border-box; }
+        body {
+            font-family: 'Helvetica Neue', Arial, 'Hiragino Kaku Gothic ProN', sans-serif;
+            margin: 0; padding: 0; background-color: #f1f5f9; color: #334155;
+            display: flex; flex-direction: column; height: 100vh;
+        }
+        /* 📌 画面上部：常時固定される集計ヘッダーエリア */
+        .fixed-header-panel {
+            position: sticky; top: 0; background-color: #0f172a; color: #fff;
+            padding: 15px 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.15); z-index: 1000;
+        }
+        .header-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; }
+        .header-top h1 { margin: 0; font-size: 18px; font-weight: bold; display: flex; align-items: center; gap: 8px; color: #38bdf8; }
+                
+        .summary-table { width: 100%; border-collapse: collapse; margin-top: 10px; background-color: rgba(255,255,255,0.03); border-radius: 6px; overflow: hidden; }
+        .summary-table th, .summary-table td { border: 1px solid rgba(255,255,255,0.1); padding: 6px 4px; text-align: center; font-size: 11px; }
+        .summary-table th { background-color: rgba(0,0,0,0.4); font-weight: bold; color: #94a3b8; }
+                
+        .cell-breakdown { text-align: left; padding-left: 8px; font-size: 11px; line-height: 1.4; font-weight: normal; color: #cbd5e1; }
+        .cell-breakdown b { font-family: monospace; }
+        .val-cnt { color: #fff; font-weight: bold; font-size: 12px; }
+        .val-sgw { color: #94a3b8; }
+        .val-pff { color: #a7f3d0; }
+        .val-dif { color: #38bdf8; font-weight: bold; font-size: 11px; }
+                
+        .val-mat-sgw { color: #94a3b8; }
+        .val-mat-pff { color: #fed7aa; }
+        .val-mat-dif { color: #34d399; font-weight: bold; font-size: 11px; }
+        .val-line { border-top: 1px dashed rgba(255,255,255,0.2); margin: 2px 0; display: block; }
+                
+        /* 右側大型集計セルの調整 */
+        .big-text-wrapper {
+            font-size: 15px;
+            line-height: 1.4;
+            font-weight: bold;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            height: 100%;
+            padding: 4px 0;
+        }
+        .big-text-wrapper span {
+            font-size: 15px;
+            white-space: nowrap;
+        }
+
+        .total-cell { background-color: #059669; color: #fff; text-align: left !important; padding-left: 12px !important; }
+        .money-cell { background-color: #d97706; color: #fff; text-align: left !important; padding-left: 12px !important; }
+        .median-cell { background-color: #2563eb; color: #fff; text-align: left !important; padding-left: 12px !important; }
+        .median-money-cell { background-color: #7c3aed; color: #fff; text-align: left !important; padding-left: 12px !important; }
+        .predict-money-cell { background-color: #db2777; color: #fff; text-align: left !important; padding-left: 12px !important; }
+        
+        /* 📂 下部：操作エリア */
+        .main-content { flex: 1; overflow-y: auto; padding: 25px; max-width: 1600px; width: 100%; margin: 0 auto; }
+                
+        .card-grid { display: grid; grid-template-columns: 1fr 1fr 1fr 1.2fr; gap: 15px; margin-bottom: 20px; }
+        .card { background: #fff; border-radius: 8px; padding: 15px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); border: 1px solid #e2e8f0; display: flex; flex-direction: column; }
+        .card h2 { margin-top: 0; font-size: 13px; color: #1e293b; border-left: 4px solid #38bdf8; padding-left: 8px; margin-bottom: 12px; font-weight: bold; }
+                
+        .file-dropzone { 
+            border: 2px dashed #cbd5e1; border-radius: 6px; padding: 15px 10px; text-align: center; 
+            background: #f8fafc; cursor: pointer; transition: all 0.2s; flex: 1;
+            display: flex; flex-direction: column; justify-content: center; align-items: center; min-height: 85px;
+        }
+        .file-dropzone.dragover { border-color: #38bdf8; background: #f0f9ff; }
+        .file-dropzone input { display: none; }
+        .file-dropzone b { font-size: 12px; color: #334155; }
+        .file-dropzone span { font-size: 10px; color: #64748b; margin-top: 4px; }
+                
+        .excel-btn { background-color: #10b981; color: white; border: none; padding: 10px; border-radius: 6px; cursor: pointer; font-weight: bold; font-size: 13px; width: 100%; text-align: center; margin-bottom: 10px; }
+        .excel-btn:hover { background-color: #059669; }
+        .status-badge { display: inline-block; padding: 3px 8px; border-radius: 4px; font-size: 11px; font-weight: bold; margin-top: 6px; }
+        .status-none { background: #e2e8f0; color: #64748b; }
+        .status-ok { background: #d1fae5; color: #065f46; }
+        .accordion-section { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 15px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
+        .accordion-header { background: #f8fafc; padding: 12px 20px; font-weight: bold; font-size: 14px; color: #1e293b; cursor: pointer; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e2e8f0; user-select: none; }
+        .accordion-header:hover { background: #f1f5f9; }
+        .accordion-content { padding: 20px; display: none; background: #fff; }
+        .accordion-content.open { display: block; }
+        .checkbox-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+        .check-label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #334155; padding: 6px; border-radius: 4px; border: 1px solid #f1f5f9; background: #fafafa; cursor: pointer; transition: background 0.1s; }
+        .check-label:hover { background: #f0f9ff; border-color: #bae6fd; }
+        .check-label input { width: 15px; height: 15px; cursor: pointer; }
+        .master-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+        .master-table th, .master-table td { border: 1px solid #e2e8f0; padding: 8px; text-align: left; }
+        .master-table th { background: #f8fafc; color: #475569; font-weight: bold; }
+        .master-table input[type="number"] { width: 70px; padding: 4px; border: 1px solid #cbd5e1; border-radius: 4px; text-align: center; font-weight: bold; }
+                
+        .input-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+        .input-row label { font-size: 11.5px; font-weight: bold; color: #475569; width: 115px; }
+        .input-row input { width: 75px; padding: 4px; border: 1px solid #cbd5e1; border-radius: 4px; text-align: right; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <div class="fixed-header-panel">
+        <div class="header-top">
+            <h1>🚚 配送切り替えシミュレーター 【スフィアライト専用モデル】</h1>
+            <button class="reset-btn" onclick="resetAll()">全集計リセット</button>
+        </div>
+                
+        <table class="summary-table">
+            <thead>
+                <tr>
+                    <th style="width:60px;">年度</th>
+                    <th>1月</th><th>2月</th><th>3月</th><th>4月</th><th>5月</th><th>6月</th>
+                    <th>7月</th><th>8月</th><th>9月</th><th>10月</th><th>11月</th><th>12月</th>
+                    <th class="total-cell" style="width:120px;">移管件数 総計</th>
+                    <th class="money-cell" style="width:145px;">運賃・資材 削減総額</th>
+                    <th class="median-cell" style="width:125px;">月間件数 中央値</th>
+                    <th class="median-money-cell" style="width:145px;">月間削減額 中央値</th>
+                    <th class="predict-money-cell" style="width:145px;">🌸 年間予想 削減金額</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td id="lbl_year" style="color:#38bdf8; font-weight:bold; font-size:12px;">----年</td>
+                    <td id="m-1"><div class="cell-breakdown">ー</div></td>
+                    <td id="m-2"><div class="cell-breakdown">ー</div></td>
+                    <td id="m-3"><div class="cell-breakdown">ー</div></td>
+                    <td id="m-4"><div class="cell-breakdown">ー</div></td>
+                    <td id="m-5"><div class="cell-breakdown">ー</div></td>
+                    <td id="m-6"><div class="cell-breakdown">ー</div></td>
+                    <td id="m-7"><div class="cell-breakdown">ー</div></td>
+                    <td id="m-8"><div class="cell-breakdown">ー</div></td>
+                    <td id="m-9"><div class="cell-breakdown">ー</div></td>
+                    <td id="m-10"><div class="cell-breakdown">ー</div></td>
+                    <td id="m-11"><div class="cell-breakdown">ー</div></td>
+                    <td id="m-12"><div class="cell-breakdown">ー</div></td>
+                                        
+                    <td id="total-count" class="total-cell"><div class="big-text-wrapper" style="font-size:24px; text-align:center;">0 件</div></td>
+                    <td id="total-money" class="money-cell">
+                        <div class="big-text-wrapper">
+                            <span>運賃削: ¥0</span>
+                            <span>資材削: ¥0</span>
+                            <span style="color:#fef08a;">総合削: ¥0</span>
+                        </div>
+                    </td>
+                    <td id="median-count" class="median-cell"><div class="big-text-wrapper" style="font-size:24px; text-align:center;">0 件</div></td>
+                    <td id="median-money" class="median-money-cell">
+                        <div class="big-text-wrapper">
+                            <span>運賃削: ¥0</span>
+                            <span>資材削: ¥0</span>
+                            <span style="color:#fef08a;">総合削: ¥0</span>
+                        </div>
+                    </td>
+                    <td id="predict-money" class="predict-money-cell">
+                        <div class="big-text-wrapper">
+                            <span>運賃予: ¥0</span>
+                            <span>資材予: ¥0</span>
+                            <span style="color:#fef08a;">総合予: ¥0</span>
+                        </div>
+                    </td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+
+    <div class="main-content">
+        <div class="card-grid">
+            <div class="card">
+                <h2>📁 保存と復元</h2>
+                <button class="excel-btn" onclick="exportToExcel()">📊 現在の状態をExcel保存</button>
+                <div class="file-dropzone" id="excelZone" style="border-color:#10b981; background:#f0fdf4;">
+                    <b>保存したExcelをドロップ</b><span>環境を1秒で完全復元します</span>
+                    <input type="file" id="excelInp" accept=".xlsx">
+                </div>
+            </div>
+            
+            <div class="card">
+                <h2>1. 出荷CSVデータの読込</h2>
+                <div class="file-dropzone" id="salesZone">
+                    <b>出荷データをドロップ</b><span>(発送日S, カテゴリF, 注文B, 数量K)</span>
+                    <input type="file" id="salesInp" accept=".csv">
+                </div>
+                <div style="text-align:center;"><span class="status-badge status-none" id="salesStatus">0件 読込済</span></div>
+            </div>
+            
+            <div class="card">
+                <h2>2. 佐川急便請求CSVの読込</h2>
+                <div class="file-dropzone" id="invoiceZone">
+                    <b>請求データをドロップ</b><span>(顧客管理番号M, 運賃請求金額BM)</span>
+                    <input type="file" id="invoiceInp" accept=".csv">
+                </div>
+                <div style="text-align:center;"><span class="status-badge status-none" id="invoiceStatus">0件 読込済</span></div>
+            </div>
+            
+            <div class="card">
+                <h2>3. 切り替え運賃・資材単価設定</h2>
+                <div class="input-row">
+                    <label>パフ一律運賃：</label>
+                    <input type="number" id="puffTariff" value="330" onchange="recalculateAll()"> <span>円</span>
+                </div>
+                <div class="input-row">
+                    <label>佐川ダンボール箱代：</label>
+                    <input type="number" id="sagawaBoxCost" value="26" step="0.1" onchange="recalculateAll()"> <span>円</span>
+                </div>
+                <div class="input-row">
+                    <label>パフ専用袋代：</label>
+                    <input type="number" id="puffBagCost" value="6.5" style="background-color:#e2e8f0; color:#64748b;" readonly> <span>円(固定)</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="accordion-section">
+            <div class="accordion-header" onclick="toggleAccordion('panelExclude')">
+                <span>🚫 パフ除外カテゴリの設定 （チェックを入れたカテゴリは注文単位で丸ごと佐川残し）</span>
+                <span id="panelExclude_arrow">▼</span>
+            </div>
+            <div class="accordion-content open" id="panelExclude">
+                <div class="checkbox-grid" id="categoryCheckboxContainer"></div>
+            </div>
+        </div>
+
+        <div class="accordion-section">
+            <div class="accordion-header" onclick="toggleAccordion('panelMaster')">
+                <span>📦 カテゴリ別 パフ袋詰め上限個数マスタ設定 （上限を超えたら対象外）</span>
+                <span id="panelMaster_arrow">▶</span>
+            </div>
+            <div class="accordion-content" id="panelMaster">
+                <table class="master-table">
+                    <thead>
+                        <tr>
+                            <th style="width: 40%;">カテゴリ名</th><th style="width: 25%;">上限個数</th>
+                            <th style="width: 40%;">カテゴリ名</th><th style="width: 25%;">上限個数</th>
+                        </tr>
+                    </thead>
+                    <tbody id="masterTableBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+<script>
+const sphereCategories = [
+    "RIZING3", "RIZING2", "ライジングアルファPro", "クルマ用ライジングアルファ", "低価格LEDヘッドライト",
+    "バイク用RIZING3", "バイク用RIZING2", "バイク用ライジングアルファPro", "バイク用ライジングアルファ", "原付・ミニバイク用NEOL",
+    "純正HID用LEDヘッドライト", "純正HID用LEDヘッドライト バルブタイプ", "フォグ用LED  純正LED交換用バルブ", "シーケンシャルウインカー", "バイク用シーケンシャルウインカー",
+    "バイク用LEDウインカー ソードシグナル", "バイク用LEDウインカー キャットシグナル", "バイク用LEDウインカー スクエアシグナル", "バイク用フォグランプ", "ブラインドスポットディテクション",
+    "サンバック", "スーパーサンバック", "サンターン", "サンターン2", "SUNTURNⅡ ダブルファンクション",
+    "テール&ストップ  サンポジション", "ポジション・ライセンス  DX T10", "補修用LEDバルブ", "車種専用LEDルームランプ", "LEDルームランプ",
+    "LEDオプションパーツ", "トラックテール", "スフィアHID", "補修用HIDバルブ", "純正HID交換バルブ",
+    "HIDオプションパーツ", "オフィシャルグッズ", "セキュリティグッズ", "フォグランプユニット", "その他",
+    "特価商材", "販促物関連", "OEM製品", "取扱説明書", "デイライト",
+    "整備用ヘッドライト", "洗車グッズ", "除菌/消臭グッズ", "ディフューザー", "フレグランスオイル",
+    "日産用RIZING3", "日産用RIZING2", "日産用RIZINGアルファ", "日産用RIZINGアルファプロ", "日産用HID用LED",
+    "日産用フォグLED", "日産用補修用LED", "日産用サンターン2", "日産用純正LED交換バルブ", "日産用車種別ルームランプ",
+    "テスト販売品", "シーラー", "アンダーコート", "チッピングコート", "防錆剤",
+    "接着剤", "クリーナー", "ガン", "シーラー用ノズル", "タイヤエコバック",
+    "リビルト品", "保証分"];
+
+let rawSalesRows = []; 
+let rawInvoiceMap = {}; 
+let targetYearNum = null;
+let monthlyCounts = Array(12).fill(0);
+let monthlySagawaMoneys = Array(12).fill(0);
+let monthlyPuffMoneys = Array(12).fill(0);
+let monthlyDifs = Array(12).fill(0);
+
+let monthlyPuffFares = Array(12).fill(0);
+let monthlySagawaFares = Array(12).fill(0);
+let monthlyShipDifs = Array(12).fill(0);
+let monthlyMatDifs = Array(12).fill(0);
+
+function log(msg) {
+    const c = document.getElementById('logConsole');
+    if (c) {
+        c.innerText += `\n> ${msg}`; c.scrollTop = c.scrollHeight;
+    }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    renderExcludeCheckboxes();
+    renderMasterTable();
+    setupDropzone('salesZone', 'salesInp', 'sales');
+    setupDropzone('invoiceZone', 'invoiceInp', 'invoice');
+    setupExcelDropzone();
+});
+
+function toggleAccordion(id) {
+    const content = document.getElementById(id);
+    const arrow = document.getElementById(id + '_arrow');
+    const isVisible = (content.style.display === 'block' || content.classList.contains('open'));
+    content.style.display = isVisible ? 'none' : 'block';
+    if(isVisible) content.classList.remove('open'); else content.classList.add('open');
+    arrow.innerText = isVisible ? '▶' : '▼';
+}
+
+function renderExcludeCheckboxes() {
+    const container = document.getElementById('categoryCheckboxContainer');
+    container.innerHTML = '';
+    sphereCategories.forEach((cat, idx) => {
+        const label = document.createElement('label');
+        label.className = 'check-label';
+        label.innerHTML = `<input type="checkbox" id="chk_ex_${idx}" onchange="recalculateAll()"> <span>${cat}</span>`;
+        container.appendChild(label);
+    });
+}
+
+function renderMasterTable() {
+    const tbody = document.getElementById('masterTableBody');
+    tbody.innerHTML = '';
+    for (let i = 0; i < sphereCategories.length; i += 2) {
+        const tr = document.createElement('tr');
+        const cat1 = sphereCategories[i];
+        let html = `<td><b>${cat1}</b></td><td><input type="number" id="num_max_${i}" value="2" min="1" onchange="recalculateAll()"> 個</td>`;
+        if (i + 1 < sphereCategories.length) {
+            const cat2 = sphereCategories[i + 1];
+            html += `<td style="border-left:2px solid #cbd5e1;"><b>${cat2}</b></td><td><input type="number" id="num_max_${i + 1}" value="2" min="1" onchange="recalculateAll()"> 個</td>`;
+        } else {
+            html += `<td style="border-left:2px solid #cbd5e1; background:#f8fafc;">-</td><td style="background:#f8fafc;">-</td>`;
+        }
+        tr.innerHTML = html; tbody.appendChild(tr);
+    }
+}
+
+function setupDropzone(zoneId, inputId, type) {
+    const zone = document.getElementById(zoneId);
+    const input = document.getElementById(inputId);
+    zone.addEventListener('click', () => input.click());
+    input.addEventListener('change', (e) => { if(e.target.files.length > 0) handleFile(e.target.files[0], type); e.target.value=""; });
+    zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('dragover'); });
+    zone.addEventListener('dragleave', () => zone.classList.remove('dragover'));
+    zone.addEventListener('drop', (e) => { e.preventDefault(); zone.classList.remove('dragover'); if(e.dataTransfer.files.length > 0) handleFile(e.dataTransfer.files[0], type); });
+}
+
+function handleFile(file, type) {
+    if (type === 'excel') { importFromExcel(file); return; }
+    log(`${type === 'sales'?'出荷':'請求'}CSVの読込開始: ${file.name}`);
+    const r = new FileReader();
+    r.onload = function(e) {
+        const arr = new Uint8Array(e.target.result);
+        let enc = 'Shift-JIS';
+        if (arr.length >= 3 && arr[0] === 0xEF && arr[1] === 0xBB && arr[2] === 0xBF) enc = 'UTF-8';
+        const tr = new FileReader();
+        tr.onload = function(evt) {
+            if(type === 'sales') parseSalesCSV(evt.target.result);
+            else parseInvoiceCSV(evt.target.result);
+        };
+        tr.readAsText(file, enc);
+    };
+    r.readAsArrayBuffer(file.slice(0, 1000));
+}
+
+function parseSalesCSV(text) {
+    const lines = text.split(/\r\n|\n/);
+    if(lines.length <= 1) return;
+    let count = 0;
+    for(let i=1; i<lines.length; i++) {
+        if(!lines[i].trim()) continue;
+        const cells = parseCSVRow(lines[i]);
+        if(cells.length > 18) {
+            const orderCode = cells[1] ? cells[1].trim().replace(/^"|"$/g, '') : ""; 
+            const category = cells[5] ? cells[5].trim().replace(/^"|"$/g, '') : "";  
+            const qty = parseInt(cells[10], 10) || 0;                                
+            const dateStr = cells[18] ? cells[18].trim().replace(/^"|"$/g, '') : "";             
+            if(!orderCode || !dateStr) continue;
+            const dObj = new Date(dateStr);
+            if(isNaN(dObj.getTime())) continue;
+            if(targetYearNum === null) {
+                targetYearNum = dObj.getFullYear();
+                document.getElementById('lbl_year').innerText = `${targetYearNum}年`;
+            }
+            rawSalesRows.push({ year: dObj.getFullYear(), month: dObj.getMonth(), orderCode: orderCode, category: category, qty: qty });
+            count++;
+        }
+    }
+    document.getElementById('salesStatus').className = "status-badge status-ok";
+    document.getElementById('salesStatus').innerText = `${rawSalesRows.length}件 読込済`;
+    log(`✅ 出荷明細を追加累積しました (今回追加: +${count}件 / 累計ストック: ${rawSalesRows.length}件)`);
+    recalculateAll();
+}
+
+function parseInvoiceCSV(text) {
+    const lines = text.split(/\r\n|\n/);
+    if(lines.length <= 1) return;
+    let count = 0;
+    for(let i=1; i<lines.length; i++) {
+        if(!lines[i].trim()) continue;
+        const cells = parseCSVRow(lines[i]);
+        if(cells.length > 64) {
+            const orderCode = cells[12] ? cells[12].trim().replace(/^"|"$/g, '') : ""; 
+            const fare = parseFloat(cells[64]) || 0;                                  
+            if(orderCode) {
+                rawInvoiceMap[orderCode] = fare; 
+                count++;
+            }
+        }
+    }
+    const mapSize = Object.keys(rawInvoiceMap).length;
+    document.getElementById('invoiceStatus').className = "status-badge status-ok";
+    document.getElementById('invoiceStatus').innerText = `${mapSize}件 読込済`;
+    log(`✅ 佐川請求運賃を追加累積しました (今回追加: +${count}件 / 現在の総ストア件数: ${mapSize}件)`);
+    recalculateAll();
+}
+
+function recalculateAll() {
+    monthlyCounts.fill(0);
+    monthlySagawaMoneys.fill(0);
+    monthlyPuffMoneys.fill(0);
+    monthlyDifs.fill(0);
+    monthlySagawaFares.fill(0);
+    monthlyPuffFares.fill(0);
+    monthlyShipDifs.fill(0);
+    monthlyMatDifs.fill(0);
+    
+    if(rawSalesRows.length === 0) { refreshSummaryDOM(); return; }
+    const puffTariff = parseFloat(document.getElementById('puffTariff').value) || 0;
+    const sagawaBoxCost = parseFloat(document.getElementById('sagawaBoxCost').value) || 0;
+    const puffBagCost = parseFloat(document.getElementById('puffBagCost').value) || 0;
+    const matUnitReduction = sagawaBoxCost - puffBagCost;
+    
+    const excludedCats = new Set();
+    sphereCategories.forEach((cat, idx) => { if(document.getElementById(`chk_ex_${idx}`).checked) excludedCats.add(cat); });
+    const maxQtyMap = {};
+    sphereCategories.forEach((cat, idx) => { maxQtyMap[cat] = parseInt(document.getElementById(`num_max_${idx}`).value, 10) || 2; });
+    
+    const orderGroups = {};
+    for(let row of rawSalesRows) {
+        if(!orderGroups[row.orderCode]) { orderGroups[row.orderCode] = { month: row.month, year: row.year, items: [] }; }
+        orderGroups[row.orderCode].items.push(row);
+    }
+    
+    for(let orderCode in orderGroups) {
+        const grp = orderGroups[orderCode];
+        if(grp.year !== targetYearNum) continue;
+        let isOrderExcluded = false;
+        const catQtyCounter = {};
+        for(let item of grp.items) {
+            if(excludedCats.has(item.category)) { isOrderExcluded = true; break; }
+            catQtyCounter[item.category] = (catQtyCounter[item.category] || 0) + item.qty;
+        }
+        if(isOrderExcluded) continue;
+        for(let cat in catQtyCounter) {
+            if(catQtyCounter[cat] > (maxQtyMap[cat] !== undefined ? maxQtyMap[cat] : 2)) { isOrderExcluded = true; break; }
+        }
+        if(isOrderExcluded) continue;
+        
+        const sagawaFare = rawInvoiceMap[orderCode];
+        if(sagawaFare !== undefined) {
+            monthlyCounts[grp.month] += 1;
+            monthlySagawaMoneys[grp.month] += sagawaFare;
+            monthlyPuffMoneys[grp.month] += puffTariff;
+            monthlySagawaFares[grp.month] += sagawaFare;
+            monthlyPuffFares[grp.month] += puffTariff;
+            
+            const shipReduction = sagawaFare - puffTariff;
+            monthlyShipDifs[grp.month] += (shipReduction > 0) ? shipReduction : 0;
+            monthlyMatDifs[grp.month] += (matUnitReduction > 0) ? matUnitReduction : 0;
+            
+            const reduction = sagawaFare - puffTariff;
+            if(reduction > 0) { monthlyDifs[grp.month] += reduction; }
+        }
+    }
+    refreshSummaryDOM();
+}
+
+function refreshSummaryDOM() {
+    const sagawaBoxCost = parseFloat(document.getElementById('sagawaBoxCost').value) || 0;
+    const puffBagCost = parseFloat(document.getElementById('puffBagCost').value) || 0;
+    const matUnitReduction = sagawaBoxCost - puffBagCost;
+    
+    let tCount = 0; let tSagawa = 0; let tPuff = 0; let tDif = 0;
+    let tMatSagawa = 0; let tMatPuff = 0; let tMatDif = 0;
+    
+    const monthlyMatDifsLocal = Array(12).fill(0);
+    const monthlyTotalDifs = Array(12).fill(0);
+    
+    for(let m=0; m<12; m++) {
+        const cnt = monthlyCounts[m];
+        const sgwFare = monthlySagawaMoneys[m];
+        const pufFare = monthlyPuffFares[m];
+        const shipDif = monthlyShipDifs[m];
+        
+        const sgwMat = cnt * sagawaBoxCost;
+        const pufMat = cnt * puffBagCost;
+        const matDif = cnt * matUnitReduction;
+        
+        monthlyMatDifsLocal[m] = matDif;
+        monthlyTotalDifs[m] = shipDif + matDif;
+        
+        // 🧠 【完璧な改行調整】件数表示の後ろに<br>を確実に配置し、2行目から「佐川:」をピシッと美しく縦並びに！
+        document.getElementById(`m-${m+1}`).innerHTML = `
+            <div class="cell-breakdown">
+                <span class="val-cnt">📦 <b>${cnt.toLocaleString()}</b> 件</span><br>
+                <span class="val-sgw">佐川: ¥<b>${Math.round(sgwFare).toLocaleString()}</b></span><br>
+                <span class="val-pff">パフ: ¥<b>${Math.round(pufFare).toLocaleString()}</b></span><br>
+                <span class="val-dif">削: ¥<b>${Math.round(shipDif).toLocaleString()}</b></span><br>
+                <span class="val-line"></span>
+                <span class="val-mat-sgw">箱代: ¥<b>${Math.round(sgwMat).toLocaleString()}</b></span><br>
+                <span class="val-mat-pff">袋代: ¥<b>${Math.round(pufMat).toLocaleString()}</b></span><br>
+                <span class="val-mat-dif">削: ¥<b>${Math.round(matDif).toLocaleString()}</b></span>
+            </div>`;
+            
+        tCount += cnt;
+        tSagawa += sgwFare; tPuff += pufFare; tDif += shipDif;
+        tMatSagawa += sgwMat; tMatPuff += pufMat; tMatDif += matDif;
+    }
+    
+    const totalCombinedDif = tDif + tMatDif;
+    
+    document.getElementById('total-count').innerHTML = `
+        <div class="big-text-wrapper" style="font-size:24px; text-align:center;">
+            ${tCount.toLocaleString()} 件
+        </div>`;
+        
+    document.getElementById('total-money').innerHTML = `
+        <div class="big-text-wrapper">
+            <span>運賃削: ¥${Math.round(tDif).toLocaleString()}</span>
+            <span>資材削: ¥${Math.round(tMatDif).toLocaleString()}</span>
+            <span style="color:#fef08a;">総合削: ¥${Math.round(totalCombinedDif).toLocaleString()}</span>
+        </div>`;
+        
+    const medCount = calculateMedian(monthlyCounts);
+    const medDif = calculateMedian(monthlyShipDifs);
+    const medMatDif = calculateMedian(monthlyMatDifsLocal);
+    const medTotalCombinedDif = calculateMedian(monthlyTotalDifs);
+    
+    document.getElementById('median-count').innerHTML = `
+        <div class="big-text-wrapper" style="font-size:24px; text-align:center;">
+            ${medCount.toLocaleString()} 件
+        </div>`;
+        
+    document.getElementById('median-money').innerHTML = `
+        <div class="big-text-wrapper">
+            <span>運賃削: ¥${Math.round(medDif).toLocaleString()}</span>
+            <span>資材削: ¥${Math.round(medMatDif).toLocaleString()}</span>
+            <span style="color:#fef08a;">総合削: ¥${Math.round(medTotalCombinedDif).toLocaleString()}</span>
+        </div>`;
+        
+    document.getElementById('predict-money').innerHTML = `
+        <div class="big-text-wrapper">
+            <span>運賃予: ¥${Math.round(medDif * 12).toLocaleString()}</span>
+            <span>資材予: ¥${Math.round(medMatDif * 12).toLocaleString()}</span>
+            <span style="color:#fef08a;">総合予: ¥${Math.round(medTotalCombinedDif * 12).toLocaleString()}</span>
+        </div>`;
+}
+
+function calculateMedian(arr) {
+    const active = arr.filter(v => v > 0);
+    if(active.length === 0) return 0;
+    const sorted = [...active].sort((a,b) => a - b);
+    const len = sorted.length;
+    const mid = Math.floor(len / 2);
+    if(len % 2 !== 0) return sorted[mid];
+    return Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+}
+
+function exportToExcel() {
+    if(!targetYearNum) return;
+    const wb = XLSX.utils.book_new();
+    const sagawaBoxCost = parseFloat(document.getElementById('sagawaBoxCost').value) || 0;
+    const puffBagCost = parseFloat(document.getElementById('puffBagCost').value) || 0;
+    const matUnitReduction = sagawaBoxCost - puffBagCost;
+    const listMatDifs = monthlyCounts.map(c => c * matUnitReduction);
+    const listTotalDifs = monthlyShipDifs.map((v, i) => v + listMatDifs[i]);
+    const medShip = calculateMedian(monthlyShipDifs);
+    const medMat = calculateMedian(listMatDifs);
+    const medTotal = calculateMedian(listTotalDifs);
+    const summaryRows = [
+        ["配送サイズ切り替えシミュレーション 【スフィアライト・コスト統合集計報告】"],
+        [`出力日時: ${new Date().toLocaleString()}`],
+        [],
+        ["項目", "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月", "総合計", "月間中央値", "年間予想削減額"],
+        ["移管件数", ...monthlyCounts, monthlyCounts.reduce((a,b)=>a+b,0), calculateMedian(monthlyCounts), "-"],
+        ["佐川運賃総額", ...monthlySagawaMoneys.map(v=>Math.round(v)), Math.round(monthlySagawaMoneys.reduce((a,b)=>a+b,0)), "-", "-"],
+        ["パフ運賃総額", ...monthlyPuffMoneys.map(v=>Math.round(v)), Math.round(monthlyPuffMoneys.reduce((a,b)=>a+b,0)), "-", "-"],
+        ["★運賃削減額", ...monthlyShipDifs.map(v=>Math.round(v)), Math.round(monthlyShipDifs.reduce((a,b)=>a+b,0)), medShip, Math.round(medShip * 12)],
+        [],
+        ["佐川箱代総額", ...monthlyCounts.map(c=>Math.round(c*sagawaBoxCost)), Math.round(monthlyCounts.reduce((a,b)=>a+b,0)*sagawaBoxCost), "-", "-"],
+        ["パフ袋代総額", ...monthlyCounts.map(c=>Math.round(c*puffBagCost)), Math.round(monthlyCounts.reduce((a,b)=>a+b,0)*puffBagCost), "-", "-"],
+        ["★資材削減額", ...listMatDifs.map(v=>Math.round(v)), Math.round(listMatDifs.reduce((a,b)=>a+b,0)), medMat, Math.round(medMat * 12)],
+        [],
+        ["★運賃＋資材 総合削減額", ...listTotalDifs.map(v=>Math.round(v)), Math.round(listTotalDifs.reduce((a,b)=>a+b,0)), medTotal, Math.round(medTotal * 12)]
+    ];
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(summaryRows), "コスト集計結果");
+    const configRows = [["タイプ", "インデックス", "カテゴリ名", "設定値"]];
+    sphereCategories.forEach((cat, idx) => { configRows.push(["EXCLUDE", idx, cat, document.getElementById(`chk_ex_${idx}`).checked ? "1" : "0"]); });
+    sphereCategories.forEach((cat, idx) => { configRows.push(["LIMIT", idx, cat, document.getElementById(`num_max_${idx}`).value]); });
+    configRows.push(["TARIFF", 0, "パフ一律運賃", document.getElementById('puffTariff').value]);
+    configRows.push(["BOX_COST", 0, "佐川箱代", document.getElementById('sagawaBoxCost').value]);
+    configRows.push(["YEAR_BASE", 0, "基準年ベース", targetYearNum]);
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(configRows), "SYS_CONFIG_BACKUP");
+    const dbRows = [["注文コード", "年", "月", "カテゴリー", "数量", "佐川運賃"]];
+    for(let r of rawSalesRows) { dbRows.push([r.orderCode, r.year, r.month, r.category, r.qty, rawInvoiceMap[r.orderCode] || 0]); }
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(dbRows), "SYS_RAW_BACKUP");
+    XLSX.writeFile(wb, `スフィアライト_配送資材シミュレーション結果_${targetYearNum}.xlsx`);
+}
+
+function setupExcelDropzone() {
+    const zone = document.getElementById('excelZone');
+    const input = document.getElementById('excelInp');
+    zone.addEventListener('click', () => input.click());
+    input.addEventListener('change', (e) => { if(e.target.files.length > 0) importFromExcel(e.target.files[0]); e.target.value=""; });
+    zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('dragover'); });
+    zone.addEventListener('dragleave', () => zone.classList.remove('dragover'));
+    zone.addEventListener('drop', (e) => { e.preventDefault(); zone.classList.remove('dragover'); if(e.dataTransfer.files.length > 0) importFromExcel(e.dataTransfer.files[0]); });
+}
+
+function importFromExcel(file) {
+    log(`📂 Excel復元処理を開始...`);
+    const reader = new FileReader();
+    reader.onload = function(e) {
+        try {
+            const data = new Uint8Array(e.target.result);
+            const workbook = XLSX.read(data, { type: 'array' });
+            const wsConfig = workbook.Sheets["SYS_CONFIG_BACKUP"];
+            if (wsConfig) {
+                const configJson = XLSX.utils.sheet_to_json(wsConfig);
+                for(let row of configJson) {
+                    if(row["タイプ"] === "EXCLUDE") { document.getElementById(`chk_ex_${row["インデックス"]}`).checked = (row["設定値"] === "1" || row["設定値"] === 1); }
+                    else if(row["タイプ"] === "LIMIT") { document.getElementById(`num_max_${row["インデックス"]}`).value = row["設定値"]; }
+                    else if(row["タイプ"] === "TARIFF") { document.getElementById('puffTariff').value = row["設定値"]; }
+                    else if(row["タイプ"] === "BOX_COST") { document.getElementById('sagawaBoxCost').value = row["設定値"]; }
+                    else if(row["タイプ"] === "YEAR_BASE") { targetYearNum = parseInt(row["設定値"], 10) || null; document.getElementById('lbl_year').innerText = `${targetYearNum}年`; }
+                }
+            }
+            const wsRaw = workbook.Sheets["SYS_RAW_BACKUP"];
+            if (wsRaw) {
+                const rawJson = XLSX.utils.sheet_to_json(wsRaw);
+                rawSalesRows = []; rawInvoiceMap = {};
+                for(let row of rawJson) {
+                    rawSalesRows.push({ orderCode: String(row["注文コード"]), year: parseInt(row["年"], 10), month: parseInt(row["月"], 10), category: String(row["カテゴリー"]), qty: parseInt(row["数量"], 10) || 0 });
+                    if(parseFloat(row["佐川運賃"]) > 0) { rawInvoiceMap[String(row["注文コード"])] = parseFloat(row["佐川運賃"]); }
+                }
+                document.getElementById('salesStatus').className = "status-badge status-ok";
+                document.getElementById('salesStatus').innerText = `${rawSalesRows.length}件 復元済`;
+                const mapSize = Object.keys(rawInvoiceMap).length;
+                document.getElementById('invoiceStatus').className = "status-badge status-ok";
+                document.getElementById('invoiceStatus').innerText = `${mapSize}件 復元済`;
+            }
+            recalculateAll();
+            log("🎯 Excelファイルから独立3軸データを完全復元しました！");
+        } catch(err) { alert(`❌ Excelの復元に失敗しました。 ${err}`); }
+    };
+    reader.readAsArrayBuffer(file);
+}
+
+function resetAll() {
+    if(!confirm("インポートしたすべてのデータを完全にクリアしますか？")) return;
+    targetYearNum = null; rawSalesRows = []; rawInvoiceMap = {};
+    monthlyCounts.fill(0); monthlySagawaMoneys.fill(0); monthlyPuffMoneys.fill(0); monthlyDifs.fill(0);
+    monthlySagawaFares.fill(0); monthlyPuffFares.fill(0); monthlyShipDifs.fill(0); monthlyMatDifs.fill(0);
+    document.getElementById('lbl_year').innerText = "----年";
+    document.getElementById('salesStatus').className = "status-badge status-none"; document.getElementById('salesStatus').innerText = "0件 読込済";
+    document.getElementById('invoiceStatus').className = "status-badge status-none"; document.getElementById('invoiceStatus').innerText = "0件 読込済";
+    refreshSummaryDOM();
+}
+
+function parseCSVRow(text) {
+    let row = [''], q = false;
+    for (let i = 0; i < text.length; i++) {
+        let c = text[i];
+        if (c === '"') { q = !q; }
+        else if (c === ',' && !q) { row.push(''); }
+        else if (c === '\r' || c === '\n') { /* ignore */ }
+        else { row[row.length - 1] += c; }
+    }
+    return row;
+}
+</script>
+</body>
+</html>
